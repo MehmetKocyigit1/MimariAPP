@@ -219,7 +219,11 @@ function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = 
   const lintelMat = wallMat
   const glass = new THREE.MeshStandardMaterial({ color: 0x9ec9e6, transparent: true, opacity: 0.35, roughness: 0.05, metalness: 0.1 })
   const doorStyle = materials?.door || STYLE_DOOR[style] || 'beyaz'
-  for (const s of segments) g.add(along(s, m, 0, wallH, wallMat))
+  for (const s of segments) {
+    const w = along(s, m, 0, wallH, wallMat)
+    w.userData.wall = true // kapı/pencere araçları tıklamayı duvar yüzeyinde bulsun
+    g.add(w)
+  }
   if (ghost) return g // diğer katlar: yalnızca yarı saydam duvarlar
   // süpürgelik: duvardan 2 mm taşan 8 cm'lik şerit (kalın çıkıntının üst yüzünde gölge kesik çizgi yapıyordu)
   const skirtMat = new THREE.MeshStandardMaterial({ color: 0xe9e7e2, roughness: 0.35 }) // yarı parlak boya, duvardan ayırt edilsin
@@ -230,6 +234,7 @@ function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = 
   }
   const frameMat = new THREE.MeshStandardMaterial({ color: frameHex, roughness: 0.4, metalness: frameHex === 0x8a5a36 ? 0 : 0.6 })
   const spotMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3dd, emissiveIntensity: 2 })
+  const firstOpening = g.children.length
   for (const o of openings) {
     if (o.kind === 'wall') {
       g.add(along(o.seg, m, 0, wallH, wallMat, false)) // kapatılmış açıklık: tam duvar
@@ -267,6 +272,8 @@ function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = 
       g.add(doorMesh(o.seg, m, head, doorStyle))
     }
   }
+  // açıklık parçaları (lento, denizlik, cam, kanat): "Açıklığı değiştir" tıklaması bunlara isabet edebilsin
+  g.children.slice(firstOpening).forEach((c) => c.traverse((o) => (o.userData.opening = true)))
   if (upper) return g // üst kat: zemin döşemeden gelir
   // zemin: seçilen malzeme, yoksa stilin dokulu zemini; stil de yoksa odalar ayrı renkte (düz)
   const chosen = material(materials, 'floor')
@@ -1939,7 +1946,12 @@ export default function Viewer3D({
       press = null
       if (moved > CLICK_PX) return // görünümü döndürmek/kaydırmak için sürüklendi
       ray.setFromCamera(toNdc(e), cam())
-      if (!(plane.constant = -latest.current.floorY, ray.ray.intersectPlane(plane, hit))) return setSelected(null)
+      // açıklık araçları: önce duvar/açıklık yüzeyine bak (Yörünge ve Yürü'de tıklanan yer duvarın kendisi, zemin değil)
+      if (OPEN_TOOLS[latest.current.placeType]) {
+        const wallHit = ray.intersectObjects(s.houseG.children, true).find((h) => h.object.userData.wall || h.object.userData.opening)
+        if (wallHit) hit.copy(wallHit.point)
+        else if (!(plane.constant = -latest.current.floorY, ray.ray.intersectPlane(plane, hit))) return
+      } else if (!(plane.constant = -latest.current.floorY, ray.ray.intersectPlane(plane, hit))) return setSelected(null)
       if (latest.current.mode === 'walk' && hit.distanceTo(s.persp.position) > REACH) return
       const { placeType: type, furniture: items, setFurniture: set, onOpening } = latest.current
       if (!type) return setSelected(null)

@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiJson, blobToFile, fileUrl, planForm, reportError } from './api.js'
 import BeforeAfter from './BeforeAfter.jsx'
 import { promptExtras, runCommand } from './commands.js'
-import { OPEN_LABEL } from './doors.js'
+import { OPEN_LABEL, cutWall, floorLayout } from './doors.js'
 import { CATALOG } from './furniture.js'
 import Customize from './Customize.jsx'
 import Structure from './Structure.jsx'
@@ -552,6 +552,14 @@ function Studio({ initialProject }) {
     const all = planState.floor_edits ?? {}
     const cur = all[activeFloor] ?? {}
     const k = analysis.scale_px_per_cm
+    if (e.add) {
+      // açılabilir mi? (tıklanan yerde düz duvar var mı) — yoksa sessizce kaybolmasın, söyle
+      const tol = Math.max(10, (analysis.wall_thickness_px || 8) * 1.5)
+      const lay = floorLayout(segments, analysis.openings, cur, tol)
+      if (!cutWall(lay.segments, [e.x, e.y], [e.x, e.y], tol, (openWidths[e.kind] ?? e.w) * k)) {
+        return notify('Burada açıklık açılamadı: düz bir duvarın üstüne tıklayın (eğik duvara ve duvardan uzun açıklığa açılamaz).')
+      }
+    }
     const next = e.add
       ? { ...cur, cuts: [...(cur.cuts ?? []), { x: Math.round(e.x), y: Math.round(e.y), w: Math.round((openWidths[e.kind] ?? e.w) * k), kind: e.kind }] }
       : { ...cur, kinds: [...(cur.kinds ?? []), { x: e.x, y: e.y, kind: e.kind }] }
