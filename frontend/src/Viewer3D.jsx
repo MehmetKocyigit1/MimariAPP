@@ -14,7 +14,7 @@ import { furnitureMesh } from './furniture3d.js'
 import { material } from './materials.js'
 import { FRAME_COLORS, OPEN_KINDS, OPEN_TOOLS, floorLayout } from './doors.js'
 import { capturePano } from './pano.js'
-import { roomShot } from './shots.js'
+import { roomShot, stairHeight } from './shots.js'
 import { CITIES, DEFAULT_SUN, MONTHS, sunVector } from './sun.js'
 import { surfaceMaterial } from './textures.js'
 import { MODEL_OF, TREE_MODEL, assetsReady, fitModel, isReal, loadHdri, loadModel, pbrMaterial } from './assets.js'
@@ -1084,42 +1084,99 @@ const STAIR_W = 1.0
 const LIFT = 1.6 // asansör kuyusu (m)
 
 // Merdiven yeri: en büyük odanın bir duvarı boyunca, odanın uzun ekseninde (dünya, m)
-function stairPlan(a, m, floorH) {
+function stairPlan(a, m, floorH, openings = a.openings) {
   const room = [...a.rooms].filter((r) => r.polygon.length >= 3).sort((p, q) => q.area_px - p.area_px)[0]
   if (!room) return null
   const xs = room.polygon.map((p) => m.x(p[0]))
   const zs = room.polygon.map((p) => m.z(p[1]))
   const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
-  const alongX = x1 - x0 >= z1 - z0
   const steps = Math.ceil(floorH / RISER)
-  const len = Math.min(steps * TREAD, (alongX ? x1 - x0 : z1 - z0) - 0.4)
-  // merdiven odanın "üst" (-z) ya da "sol" (-x) duvarına yaslanır
-  return { x: x0 + 0.2, z: z0 + 0.2, alongX, len, steps, w: STAIR_W, room: [x0, x1, z0, z1] }
+  const W = STAIR_W
+  // aday: odanın dört duvarı boyunca; kapı/pencere önünü kapatan ya da sığmayan aday elenir
+  const cands = [
+    { alongX: true, x: x0 + 0.2, z: z0 + 0.2 }, { alongX: true, x: x0 + 0.2, z: z1 - 0.2 - W },
+    { alongX: false, x: x0 + 0.2, z: z0 + 0.2 }, { alongX: false, x: x1 - 0.2 - W, z: z0 + 0.2 },
+  ].map((c) => {
+    const len = Math.min(steps * TREAD, (c.alongX ? x1 - x0 : z1 - z0) - 0.4)
+    const [rx0, rx1, rz0, rz1] = c.alongX ? [c.x, c.x + len, c.z, c.z + W] : [c.x, c.x + W, c.z, c.z + len]
+    const blockedBy = openings.filter((o) => {
+      const ox = m.x((o.seg[0] + o.seg[2]) / 2)
+      const oz = m.z((o.seg[1] + o.seg[3]) / 2)
+      return ox > rx0 - 0.6 && ox < rx1 + 0.6 && oz > rz0 - 0.6 && oz < rz1 + 0.6
+    }).length
+    return { ...c, len, score: blockedBy * 10 + (len < steps * TREAD ? 5 : 0) } // kısa kalan merdiven (dik) ikinci tercih
+  })
+  const best = cands.reduce((p, q) => (q.score < p.score ? q : p))
+  return { x: best.x, z: best.z, alongX: best.alongX, len: best.len, steps, w: W, room: [x0, x1, z0, z1] }
 }
 
-// Düz tek kollu merdiven: masif basamaklar (meşe) + cam korkuluk
-function stairMesh(st, floorH) {
+// Düz tek kollu merdiven: 6 cm meşe basamaklar (alt yüzü açık), siyah çelik taşıyıcı, cam korkuluk ve tutamak.
+// reverse: kol ters yönde çıkar (üçüncü kat için zikzak)
+function stairMesh(st, floorH, reverse = false) {
   const g = new THREE.Group()
-  const oak = new THREE.MeshStandardMaterial({ color: 0xb08a62, roughness: 0.6 })
+  const oak = new THREE.MeshStandardMaterial({ color: 0xb08a62, roughness: 0.55 })
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1d1e21, metalness: 0.7, roughness: 0.4 })
   const run = st.len / st.steps
   const rise = floorH / st.steps
+  const at = (d) => (reverse ? st.len - d : d) // kolun başından uzaklık → merdiven ekseninde konum
   for (let i = 0; i < st.steps; i++) {
-    const s = box(st.alongX ? run : st.w, rise * (i + 1), st.alongX ? st.w : run, oak)
-    const along = (i + 0.5) * run
-    s.position.set(st.x + (st.alongX ? along : st.w / 2), (rise * (i + 1)) / 2, st.z + (st.alongX ? st.w / 2 : along))
-    g.add(s)
+    const tread = box(st.alongX ? run + 0.02 : st.w, 0.06, st.alongX ? st.w : run + 0.02, oak)
+    const along = at((i + 0.5) * run)
+    tread.position.set(st.x + (st.alongX ? along : st.w / 2), rise * (i + 1) - 0.03, st.z + (st.alongX ? st.w / 2 : along))
+    g.add(tread)
   }
-  const glass = new THREE.MeshStandardMaterial({ color: 0xbfd9e6, transparent: true, opacity: 0.3, roughness: 0.05, metalness: 0.1 })
-  const slope = Math.atan2(floorH, st.len)
+  const slope = Math.atan2(floorH, st.len) * (reverse ? -1 : 1)
   const L = Math.hypot(st.len, floorH)
-  // açık kenar (duvardan uzak taraf), eğim boyunca
-  const rail = st.alongX ? box(L, 0.9, 0.02, glass) : box(0.02, 0.9, L, glass)
+  // taşıyıcı (duvar tarafında ve açık tarafta) ve açık tarafta cam korkuluk + çelik tutamak
+  for (const side of [0.05, st.w - 0.05]) {
+    const beam = st.alongX ? box(L, 0.22, 0.04, steel) : box(0.04, 0.22, L, steel)
+    beam.position.set(st.x + (st.alongX ? st.len / 2 : side), floorH / 2 - 0.05, st.z + (st.alongX ? side : st.len / 2))
+    if (st.alongX) beam.rotation.z = slope
+    else beam.rotation.x = -slope
+    g.add(beam)
+  }
+  const glass = new THREE.MeshStandardMaterial({ color: 0xbfd9e6, transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0.1 })
+  const rail = st.alongX ? box(L, 0.9, 0.015, glass) : box(0.015, 0.9, L, glass)
   rail.castShadow = false
-  rail.position.set(st.x + (st.alongX ? st.len / 2 : st.w), floorH / 2 + 0.45, st.z + (st.alongX ? st.w : st.len / 2))
-  if (st.alongX) rail.rotation.z = slope
-  else rail.rotation.x = -slope
-  g.add(rail)
+  rail.position.set(st.x + (st.alongX ? st.len / 2 : st.w), floorH / 2 + 0.5, st.z + (st.alongX ? st.w : st.len / 2))
+  const hand = st.alongX ? box(L, 0.04, 0.05, steel) : box(0.05, 0.04, L, steel)
+  hand.position.set(rail.position.x, floorH / 2 + 0.97, rail.position.z)
+  for (const r of [rail, hand]) {
+    if (st.alongX) r.rotation.z = slope
+    else r.rotation.x = -slope
+    g.add(r)
+  }
   return g
+}
+
+// Döşemedeki merdiven boşluğunun korkuluğu (üst katta, varış ucu açık): cam + tutamak
+function holeRail(st, y, openEnd) {
+  const g = new THREE.Group()
+  const glass = new THREE.MeshStandardMaterial({ color: 0xbfd9e6, transparent: true, opacity: 0.28, roughness: 0.05 })
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1d1e21, metalness: 0.7, roughness: 0.4 })
+  for (const [x1, z1, x2, z2] of holeRailLines(st, openEnd)) {
+    const L = Math.hypot(x2 - x1, z2 - z1)
+    const rot = -Math.atan2(z2 - z1, x2 - x1)
+    for (const [h, t, mat, yy] of [[0.9, 0.015, glass, 0.45], [0.04, 0.05, steel, 0.97]]) {
+      const b = box(L, h, t, mat)
+      b.position.set((x1 + x2) / 2, y + yy, (z1 + z2) / 2)
+      b.rotation.y = rot
+      b.castShadow = mat !== glass
+      g.add(b)
+    }
+  }
+  return g
+}
+
+// boşluğun kenarları (dünya, m): uzun açık kenar + varış olmayan uç (duvar tarafı zaten duvar)
+function holeRailLines(st, openEnd) {
+  const [x0, z0] = [st.x, st.z]
+  const [x1, z1] = st.alongX ? [st.x + st.len, st.z + st.w] : [st.x + st.w, st.z + st.len]
+  const lines = st.alongX ? [[x0, z1, x1, z1]] : [[x1, z0, x1, z1]]
+  // kapalı uç: varış ucunun karşısı (openEnd: 'high' = kolun bittiği uç, 'low' = başladığı uç)
+  if (st.alongX) lines.push(openEnd === 'high' ? [x0, z0, x0, z1] : [x1, z0, x1, z1])
+  else lines.push(openEnd === 'high' ? [x0, z0, x1, z0] : [x0, z1, x1, z1])
+  return lines
 }
 
 // Asansör yeri: merdivenin bittiği uçtan sonra (sığmazsa merdivenin yanına)
@@ -1154,7 +1211,7 @@ function liftMesh(lp, totalH) {
 }
 
 // Döşeme: evin ayak izi, merdiven ve asansör boşluklu
-function slabMesh(f, holes, y) {
+function slabMesh(f, holes, y, mat) {
   const shape = new THREE.Shape()
   const [x0, x1, z0, z1] = [f.minX - f.T, f.maxX + f.T, f.minZ - f.T, f.maxZ + f.T]
   // şekil (x, -z) düzleminde; x ekseni etrafında -90° döndürülünce zemine yatar
@@ -1170,7 +1227,7 @@ function slabMesh(f, holes, y) {
     h.lineTo(hx1, -hz0)
     shape.holes.push(h)
   }
-  const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: SLAB, bevelEnabled: false }), new THREE.MeshStandardMaterial({ color: 0xe6e2da, roughness: 0.9 }))
+  const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: SLAB, bevelEnabled: false }), mat ?? new THREE.MeshStandardMaterial({ color: 0xe6e2da, roughness: 0.9 }))
   slab.rotation.x = -Math.PI / 2
   slab.position.y = y - SLAB
   slab.castShadow = slab.receiveShadow = true
@@ -1180,12 +1237,12 @@ function slabMesh(f, holes, y) {
 // Plansız üst katlar (dubleks/tripleks): zemin katın duvarları kopyalanır, araya boşluklu döşeme, merdiven ve istenirse asansör.
 // shortcut: üst kat zemin katla aynı; farklı üst kat planı varsa "Kat ekle" ile yüklenir
 // showUpper: üst katlar yalnızca Yörünge'de (tepeden ve yürürken zemin kat görünsün)
-function buildUpperFloors(a, segments, { extra = 0, lift = false, wallH, showUpper, layouts = [], ...houseOpts }) {
+function buildUpperFloors(a, segments, { extra = 0, lift = false, wallH, showUpper, layouts = [], capTop = false, ...houseOpts }) {
   const g = new THREE.Group()
   if ((!extra && !lift) || !segments.length) return g
   const m = makeMapper(a)
   const floorH = wallH + SLAB
-  const st = stairPlan(a, m, floorH)
+  const st = stairPlan(a, m, floorH, layouts[0]?.openings)
   if (!st) return g
   const lp = lift ? liftPlan(st) : null
   if (extra) g.add(stairMesh(st, floorH))
@@ -1195,16 +1252,27 @@ function buildUpperFloors(a, segments, { extra = 0, lift = false, wallH, showUpp
   const holes = [st.alongX ? [st.x, st.z, st.x + st.len, st.z + st.w] : [st.x, st.z, st.x + st.w, st.z + st.len]]
   if (lp) holes.push([lp.x, lp.z, lp.x + LIFT, lp.z + LIFT])
   for (let k = 1; k <= extra; k++) {
-    g.add(slabMesh(f, holes, k * floorH))
+    // üst katın zemini: zemin kattakiyle aynı kaplama (seçilen malzeme ya da stilin zemini)
+    const chosen = material(houseOpts.materials, 'floor')
+    const sm = STYLE_MATERIALS[houseOpts.style]
+    g.add(slabMesh(f, holes, k * floorH, chosen ? surfaceMaterial(chosen.tex, chosen.color) : sm ? surfaceMaterial(sm.tex, sm.floor) : null))
     const lay = layouts[k] ?? { segments, openings: a.openings }
     const upper = buildHouse(a, lay.segments, { ...houseOpts, wallH, upper: true, openings: lay.openings })
     upper.position.y = k * floorH
     g.add(upper)
+    // varış ucu: kol 0 ileri (yüksek uçta biter), kol 1 geri (alçak uçta biter)…
+    g.add(holeRail(st, k * floorH, (k - 1) % 2 ? 'low' : 'high'))
     if (k < extra) {
-      const s2 = stairMesh(st, floorH)
+      const s2 = stairMesh(st, floorH, k % 2 === 1)
       s2.position.y = k * floorH
       g.add(s2)
     }
+  }
+  if (capTop) {
+    // yürürken en üst katın tavanı (çatı yalnızca Yörünge'de çizilir)
+    const top = box(f.maxX - f.minX + 2 * f.T, 0.12, f.maxZ - f.minZ + 2 * f.T, new THREE.MeshStandardMaterial({ color: 0xf7f6f3, roughness: 0.95 }))
+    top.position.set((f.minX + f.maxX) / 2, extra * floorH + wallH + 0.06, (f.minZ + f.maxZ) / 2)
+    g.add(top)
   }
   return g
 }
@@ -1447,7 +1515,7 @@ function buildLights(a, lighting, wallH = 2.7, sunCfg = null, indoor = false) {
 
 export default function Viewer3D({
   analysis, segments, lighting, setLighting, lightingOptions, furniture = [], setFurniture, placeType, onRenderView, onRenderRooms, roomNames = {}, readOnly,
-  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onOpening, onPanos, activeFloor = 0, groundFurniture, floorFurniture, floorEdits, frameColor,
+  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onOpening, onPanos, activeFloor = 0, groundFurniture, floorFurniture, floorEdits, frameColor, onLevel,
 }) {
   const wallH = wallHeight / 100
   const [showFloors, setShowFloors] = useState(false)
@@ -1468,7 +1536,7 @@ export default function Viewer3D({
   const [capturing, setCapturing] = useState(false)
   // olay dinleyicileri güncel değerleri okusun (render sırasında ref yazılmaz)
   useEffect(() => {
-    latest.current = { furniture, setFurniture, placeType, selected, mode, wallH, onOpening, floorY: mode === 'orbit' ? activeFloor * (wallH + SLAB) : 0 }
+    latest.current = { furniture, setFurniture, placeType, selected, mode, wallH, onOpening, floorY: mode !== 'top' ? activeFloor * (wallH + SLAB) : 0, onLevel }
   })
 
   // Kurulum: renderer, kameralar, kontroller, animasyon döngüsü (bir kez)
@@ -1515,7 +1583,19 @@ export default function Viewer3D({
     window.addEventListener('pointerup', lookUp)
     const keys = new Set()
     // yazı alanındayken (oda adı vb.) tuşlar yürütmesin
-    const kd = (e) => !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && keys.add(e.code)
+    const kd = (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return
+      keys.add(e.code)
+      const lp = state.lift
+      if (lp && latest.current.mode === 'walk' && (e.code === 'KeyE' || e.code === 'KeyQ')) {
+        const { x, z } = persp.position
+        if (x > lp.x && x < lp.x + LIFT && z > lp.z && z < lp.z + LIFT) {
+          const top = state.collidersByFloor.length - 1
+          const lvl = Math.min(top, Math.max(0, Math.round(state.footY / state.floorH) + (e.code === 'KeyE' ? 1 : -1)))
+          state.footY = lvl * state.floorH
+        }
+      }
+    }
     const ku = (e) => keys.delete(e.code)
     window.addEventListener('keydown', kd)
     window.addEventListener('keyup', ku)
@@ -1534,7 +1614,7 @@ export default function Viewer3D({
     composer.addPass(gtao)
     composer.addPass(new OutputPass())
     const draw = (cam) => (cam === persp ? composer.render() : renderer.render(scene, cam))
-    const state = { renderer, scene, persp, ortho, orbit, topControls, look, aim, houseG, furnG, lightG, floorsG, keys, frame: 0, extent: 10, furnDrag: false, colliders: null, draw, gtao }
+    const state = { renderer, scene, persp, ortho, orbit, topControls, look, aim, houseG, furnG, lightG, floorsG, keys, frame: 0, extent: 10, furnDrag: false, colliders: null, draw, gtao, footY: 0, shownLevel: 0 }
     three.current = state
     if (import.meta.env.DEV) window.__pv3d = state // geliştirmede tarayıcı konsolundan sahneyi incelemek için
 
@@ -1606,13 +1686,28 @@ export default function Viewer3D({
           right.crossVectors(fwd, UP)
           const step = new THREE.Vector3().addScaledVector(fwd, f * WALK_SPEED * dt).addScaledVector(right, r * WALK_SPEED * dt)
           // eksen eksen dene: duvara çarpınca duvar boyunca kayarak ilerlensin
+          const level = state.stair ? Math.round(state.footY / state.floorH) : 0
+          const lines = state.stair ? (state.collidersByFloor[level] ?? state.colliders) : state.colliders
+          const onStair = (x, z) => state.stair && stairHeight(state.stair, x, z, state.footY, state.floorH, state.collidersByFloor.length - 1) !== null
           for (const ax of ['x', 'z']) {
             const nx = persp.position.x + (ax === 'x' ? step.x : 0)
             const nz = persp.position.z + (ax === 'z' ? step.z : 0)
-            if (!blocked(state.colliders, nx, nz)) persp.position[ax] = ax === 'x' ? nx : nz
+            // merdivende yürürken kat çarpışması yok (kolun kendi kenarları korkuluk); merdivenden çıkınca yeniden
+            if (onStair(nx, nz) && onStair(persp.position.x, persp.position.z)) persp.position[ax] = ax === 'x' ? nx : nz
+            else if (!blocked(lines, nx, nz)) persp.position[ax] = ax === 'x' ? nx : nz
           }
         }
-        persp.position.y = EYE
+        if (state.stair) {
+          const h = stairHeight(state.stair, persp.position.x, persp.position.z, state.footY, state.floorH, state.collidersByFloor.length - 1)
+          const target = h ?? Math.round(state.footY / state.floorH) * state.floorH
+          state.footY += (target - state.footY) * Math.min(1, dt * 14) // basamakta yumuşak yükselme
+          const lvl = Math.round(state.footY / state.floorH)
+          if (lvl !== state.shownLevel) {
+            state.shownLevel = lvl
+            latest.current.onLevel?.(lvl)
+          }
+        } else state.footY = 0
+        persp.position.y = state.footY + EYE
       } else if (m === 'orbit') orbit.update()
       else if (m === 'top') topControls.update()
       const cam = m === 'top' ? ortho : persp
@@ -1655,11 +1750,13 @@ export default function Viewer3D({
     // katın düzeni (eklenen/değiştirilen kapı, pencere, cam): Tepeden/Yürü'de seçili kat, Yörünge'de zemin + her üst kat kendi
     const tol = Math.max(10, (analysis.wall_thickness_px || 8) * 1.5)
     const layouts = [0, 1, 2].map((k) => floorLayout(segments, analysis.openings, floorEdits?.[k], tol))
-    const here = layouts[mode === 'orbit' ? 0 : activeFloor]
+    const stacked = mode !== 'top' // Yörünge ve Yürü: katlar gerçek yükseklikte üst üste; Tepeden: seçili kat tek başına
+    const here = layouts[stacked ? 0 : activeFloor]
     s.layout = layouts[activeFloor]
-    s.houseG.add(buildHouse(analysis, here.segments, { ...houseOpts, ceiling: mode === 'walk', openings: here.openings }))
-    // üst katlar ve çatı yalnızca Yörünge'de: tepeden ve yürürken içerisi görünsün
-    s.houseG.add(buildUpperFloors(analysis, segments, { ...houseOpts, extra: extraFloors, lift: elevator, showUpper: mode === 'orbit', layouts }))
+    const multi = (extraFloors ?? 0) > 0
+    // yürürken tavan: tek katlıda zemin katın tavanı, çok katlıda üst katların döşemesi (merdiven boşluklu) + en üstte tavan
+    s.houseG.add(buildHouse(analysis, here.segments, { ...houseOpts, ceiling: mode === 'walk' && !multi, openings: here.openings }))
+    s.houseG.add(buildUpperFloors(analysis, segments, { ...houseOpts, extra: extraFloors, lift: elevator, showUpper: stacked, layouts, capTop: mode === 'walk' }))
     const roofY = wallH + (extraFloors ?? 0) * (wallH + SLAB)
     if (mode === 'orbit') s.houseG.add(buildRoof(analysis, segments, roof, roofY, wallHex ?? STYLE_MATERIALS[materialStyle]?.wall, ROOF_COLORS[roofColor]?.[0], garden))
     s.houseG.add(buildGarden(analysis, segments, garden))
@@ -1668,9 +1765,26 @@ export default function Viewer3D({
     s.analysis = analysis
     // yürürken çarpışma: duvarlar ve pencereler (pencereden geçilmez; kapılar boşluk olarak kalır)
     const mp = s.mapper
-    s.colliders = [...here.segments, ...here.openings.filter((o) => o.kind !== 'door').map((o) => o.seg)].map(([x1, y1, x2, y2, t]) => [
+    const toLines = (lay) => [...lay.segments, ...lay.openings.filter((o) => o.kind !== 'door').map((o) => o.seg)].map(([x1, y1, x2, y2, t]) => [
       mp.x(x1), mp.z(y1), mp.x(x2), mp.z(y2), t / mp.ppm / 2,
     ])
+    s.colliders = toLines(here)
+    // çok katlı yürüyüş: merdiven, asansör ve kat kat çarpışma (merdivenin yanından/üst ucundan çıkılmaz, boşluğa düşülmez)
+    s.floorH = wallH + SLAB
+    s.stair = multi ? stairPlan(analysis, mp, s.floorH, layouts[0].openings) : null
+    s.lift = s.stair && elevator ? liftPlan(s.stair) : null
+    s.collidersByFloor = layouts.slice(0, (extraFloors ?? 0) + 1).map((lay, k) => {
+      const lines = toLines(lay)
+      if (!s.stair) return lines
+      const st = s.stair
+      const extra = holeRailLines(st, k === 0 ? 'low' : (k - 1) % 2 ? 'low' : 'high').map(([a1, b1, a2, b2]) => [a1, b1, a2, b2, 0.03])
+      if (k === 0) {
+        // zemin: yalnızca kolun başından çıkılır; açık uzun kenar ve yüksek uç kapalı
+        const [x1, z1] = st.alongX ? [st.x + st.len, st.z + st.w] : [st.x + st.w, st.z + st.len]
+        return [...lines, ...(st.alongX ? [[st.x, z1, x1, z1, 0.03], [x1, st.z, x1, z1, 0.03]] : [[x1, st.z, x1, z1, 0.03], [st.x, z1, x1, z1, 0.03]])]
+      }
+      return [...lines, ...extra]
+    })
     s.w = analysis.width
     s.h = analysis.height
     const ext = Math.max(analysis.width, analysis.height) / s.mapper.ppm
@@ -1694,9 +1808,9 @@ export default function Viewer3D({
     // Tepeden/Yürü'de yalnızca zemin kat çizilir; plan aynı olduğu için seçili katın eşyası zemin yüksekliğinde gösterilir.
     const floorH = wallH + SLAB
     const own = buildFurniture(analysis, furniture, selected, materials)
-    if (mode === 'orbit') own.position.y = activeFloor * floorH
+    if (mode !== 'top') own.position.y = activeFloor * floorH
     s.furnG.add(own)
-    if (mode === 'orbit') {
+    if (mode !== 'top') {
       for (let k = 0; k <= (extraFloors ?? 0); k++) {
         const items = k ? floorFurniture?.[k] : groundFurniture
         if (k === activeFloor || !items?.length) continue
@@ -1775,6 +1889,7 @@ export default function Viewer3D({
     s.topControls.enabled = mode === 'top'
     if (mode === 'walk') {
       const big = [...(analysis?.rooms ?? [])].sort((x, y) => y.area_px - x.area_px)[0]
+      s.footY = 0
       if (big && s.mapper) s.persp.position.set(s.mapper.x(big.center[0] * analysis.width), EYE, s.mapper.z(big.center[1] * analysis.height))
       s.look.yaw = 0
       s.look.pitch = 0
@@ -2105,7 +2220,7 @@ export default function Viewer3D({
         {tourMsg && <div className="viewer-hint viewer-hint-top" role="status">{tourMsg}</div>}
         {mode === 'walk' && !touring && (
           <div className="viewer-hint">
-            W A S D / oklar: yürü · sürükle: etrafa bak{furnish ? ' · tıkla: eşya koy · eşyayı sürükle: taşı' : ''}
+            W A S D / oklar: yürü · sürükle: etrafa bak{extraFloors > 0 ? ' · merdivenden çık' : ''}{elevator && extraFloors > 0 ? ' · asansörde E/Q: kat' : ''}{furnish ? ' · tıkla: eşya koy · eşyayı sürükle: taşı' : ''}
           </div>
         )}
         {furnish && sel && (

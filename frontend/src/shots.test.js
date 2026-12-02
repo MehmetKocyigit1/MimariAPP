@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { roomShot } from './shots.js'
+import { roomShot, stairHeight } from './shots.js'
 
 // 6 m × 4 m oda, 1 px = 1 cm; eşyalar odanın sağ yarısında
 const a = { width: 1000, height: 1000, scale_px_per_cm: 1 }
@@ -15,5 +15,16 @@ describe('oda oda render kamerası', () => {
   it('boş odada oda ortasına bakar', () => {
     const { at, look } = roomShot(a, r, [])
     expect(Math.hypot(look[0] - at[0], look[1] - at[1])).toBeGreaterThan(0)
+  })
+})
+
+describe('merdivende yükseklik', () => {
+  const st = { x: 0, z: 0, alongX: true, len: 4, w: 1 }
+  it('ilk kol ileri çıkar, ikinci kol geri döner; merdiven dışında null', () => {
+    expect(stairHeight(st, 0, 0.5, 0, 3, 2)).toBeCloseTo(0)
+    expect(stairHeight(st, 2, 0.5, 1.4, 3, 2)).toBeCloseTo(1.5)
+    expect(stairHeight(st, 4, 0.5, 3, 3, 2)).toBeCloseTo(3) // 1. kata varış
+    expect(stairHeight(st, 3, 0.5, 3.2, 3, 2)).toBeCloseTo(3.75) // 2. kol geri yönde çıkar
+    expect(stairHeight(st, 2, 3, 0, 3, 2)).toBeNull()
   })
 })

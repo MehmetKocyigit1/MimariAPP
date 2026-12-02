@@ -474,6 +474,7 @@ function Studio({ initialProject }) {
       segments={segments}
       furniture={floorItems(activeFloor)}
       activeFloor={activeFloor}
+      onLevel={setFloor}
       floorEdits={planState.floor_edits}
       frameColor={planState.frame_color}
       groundFurniture={planState.furniture}
@@ -511,6 +512,7 @@ function Studio({ initialProject }) {
       segments={segments}
       furniture={floorItems(activeFloor)}
       activeFloor={activeFloor}
+      onLevel={setFloor}
       floorEdits={planState.floor_edits}
       groundFurniture={planState.furniture}
       floorFurniture={planState.floor_furniture}

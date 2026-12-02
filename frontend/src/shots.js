@@ -30,3 +30,18 @@ export function roomShot(a, r, furniture) {
   const look = [best.at[0] + Math.cos(best.dir) * 3 * ppm, best.at[1] + Math.sin(best.dir) * 3 * ppm]
   return { at: best.at, look }
 }
+
+// Merdivende ayağın yüksekliği: k. kol k. kattan k+1'e çıkar; tek kollar ileri, çift kollar geri döner (zikzak).
+// Konum merdivenin üstündeyse en yakın kolun yüksekliği, değilse null.
+export function stairHeight(st, x, z, footY, floorH, flights) {
+  const u = st.alongX ? (x - st.x) / st.len : (z - st.z) / st.len
+  const v = st.alongX ? z - st.z : x - st.x
+  if (u < -0.02 || u > 1.02 || v < -0.05 || v > st.w + 0.05) return null
+  const uc = Math.min(1, Math.max(0, u))
+  let best = null
+  for (let k = 0; k < flights; k++) {
+    const h = (k + (k % 2 ? 1 - uc : uc)) * floorH
+    if (best === null || Math.abs(h - footY) < Math.abs(best - footY)) best = h
+  }
+  return best
+}
