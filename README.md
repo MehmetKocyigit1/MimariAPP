@@ -25,7 +25,7 @@ Yaklaşımımız **"doğruluk modelden, gerçekçilik yapay zekâdan"**. Duvarla
 | **Ölçü** | Duvar tespiti ve vektöre çevirme, ölçek (iki nokta + cm), oda m², kapı/pencere aracı, duvar sürükle/ekle/sil, geri al, oda adları |
 | **3D** | Yörünge / tepeden / yürüyüş (WASD), duvar çarpışması, gerçek güneş (şehir, ay, saat, kuzey), diğer katlar. Bu açıdan render al, **oda oda render al**, **360° tur oluştur**, **tur videosu** (MP4) |
 | **Özelleştir** | Tüm seçenekler tek yerde: çatı türü ve rengi, cephe rengi, tek kat / dubleks / tripleks, asansör, tavan yüksekliği. Malzeme ve kapı paketi, bahçe (havuz, duvar, çit, kamelya, barbekü, güneş paneli…), ağaçlar |
-| **Eşya yerleştir** | 36 eşya gerçek ölçüde. Tıkla-yerleştir, sürükle, döndür, büyüt/küçült. **Kapı aç**: duvara tıkla, 90 cm kapı. Dubleks/tripleks evde **kat seçici**: her katın eşyası ayrı, komut kutusu ve Tek tıkla döşe seçili kata yazar |
+| **Eşya yerleştir** | 36 eşya gerçek ölçüde. Tıkla-yerleştir, sürükle, döndür, büyüt/küçült. **Kapı, pencere, cam duvar aç** (duvara tıkla) ve **açıklığı değiştir** (kapı → pencere → yerden tavana cam → kapalı duvar). Dubleks/tripleks evde **kat seçici**: her katın eşyası ve kapı/pencere düzeni ayrı, komut kutusu ve Tek tıkla döşe seçili kata yazar |
 | Projelerim | Kayıtlı projeler, binanın katları birlikte, **toplu yükleme**, zip dışa/içe aktarma, tam yedek |
 | Üst çubuk | **Kat ekle**: farklı planlı kat için ayrı plan yüklenir, kat seçiciyle katlar arasında geçilir (her katın duvarları, eşyaları ve render'ları ayrı), 3D'de diğer katlar yarı saydam görünür · DXF indir (cm, katmanlı), paylaşım bağlantısı (salt okunur sunum + 3D + 360° tur + PDF), kat ekle |
 

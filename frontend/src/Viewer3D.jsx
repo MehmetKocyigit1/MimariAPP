@@ -12,7 +12,7 @@ import { ROOF_COLORS, ROOM_LABEL, ROOM_PROMPT, WALL_COLORS, inPoly, targetRooms 
 import { catalogItem } from './furniture.js'
 import { furnitureMesh } from './furniture3d.js'
 import { material } from './materials.js'
-import { DOOR_TOOL } from './doors.js'
+import { OPEN_KINDS, OPEN_TOOLS, floorLayout } from './doors.js'
 import { capturePano } from './pano.js'
 import { roomShot } from './shots.js'
 import { CITIES, DEFAULT_SUN, MONTHS, sunVector } from './sun.js'
@@ -206,7 +206,7 @@ function offsetPolygon(poly, d) {
   })
 }
 
-function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = false, wallColor, upper = false, materials } = {}) {
+function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = false, wallColor, upper = false, materials, openings = a.openings } = {}) {
   const g = new THREE.Group()
   const m = makeMapper(a)
   const mat = STYLE_MATERIALS[style]
@@ -230,9 +230,32 @@ function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = 
   }
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x2b2c30, roughness: 0.4, metalness: 0.6 })
   const spotMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3dd, emissiveIntensity: 2 })
-  for (const o of a.openings) {
+  for (const o of openings) {
+    if (o.kind === 'wall') {
+      g.add(along(o.seg, m, 0, wallH, wallMat, false)) // kapatılmış açıklık: tam duvar
+      continue
+    }
     g.add(along(o.seg, m, head, wallH, lintelMat, false))
-    if (o.kind === 'window') {
+    if (o.kind === 'glass') {
+      // yerden tavana cam duvar / sürme cam kapı: ince siyah alüminyum kasa, ortada ve ~1,2 m'de bir dikme
+      const pane = along([...o.seg.slice(0, 4), Math.max(2, o.seg[4] * 0.12)], m, 0.02, head, glass, false)
+      pane.castShadow = false
+      g.add(pane)
+      const fr = [...o.seg.slice(0, 4), Math.max(3, o.seg[4] * 0.3)]
+      g.add(along(fr, m, 0, 0.05, frameMat, false), along(fr, m, head - 0.05, head, frameMat, false))
+      const [x1, y1, x2, y2] = o.seg
+      const L = Math.hypot(x2 - x1, y2 - y1) / m.ppm
+      const n = Math.max(1, Math.round(L / 1.2))
+      for (let i = 0; i <= n; i++) {
+        const t = i / n
+        const px = x1 + (x2 - x1) * t
+        const py = y1 + (y2 - y1) * t
+        const post = box(0.05, head, Math.max(3, o.seg[4] * 0.3) / m.ppm, frameMat)
+        post.position.set(m.x(px), head / 2, m.z(py))
+        post.rotation.y = -Math.atan2(y2 - y1, x2 - x1)
+        g.add(post)
+      }
+    } else if (o.kind === 'window') {
       g.add(along(o.seg, m, 0, SILL, lintelMat, false))
       const pane = along([...o.seg.slice(0, 4), Math.max(2, o.seg[4] * 0.15)], m, SILL, head, glass, false)
       pane.castShadow = false
@@ -1150,7 +1173,7 @@ function slabMesh(f, holes, y) {
 // Plansız üst katlar (dubleks/tripleks): zemin katın duvarları kopyalanır, araya boşluklu döşeme, merdiven ve istenirse asansör.
 // shortcut: üst kat zemin katla aynı; farklı üst kat planı varsa "Kat ekle" ile yüklenir
 // showUpper: üst katlar yalnızca Yörünge'de (tepeden ve yürürken zemin kat görünsün)
-function buildUpperFloors(a, segments, { extra = 0, lift = false, wallH, showUpper, ...houseOpts }) {
+function buildUpperFloors(a, segments, { extra = 0, lift = false, wallH, showUpper, layouts = [], ...houseOpts }) {
   const g = new THREE.Group()
   if ((!extra && !lift) || !segments.length) return g
   const m = makeMapper(a)
@@ -1166,7 +1189,8 @@ function buildUpperFloors(a, segments, { extra = 0, lift = false, wallH, showUpp
   if (lp) holes.push([lp.x, lp.z, lp.x + LIFT, lp.z + LIFT])
   for (let k = 1; k <= extra; k++) {
     g.add(slabMesh(f, holes, k * floorH))
-    const upper = buildHouse(a, segments, { ...houseOpts, wallH, upper: true })
+    const lay = layouts[k] ?? { segments, openings: a.openings }
+    const upper = buildHouse(a, lay.segments, { ...houseOpts, wallH, upper: true, openings: lay.openings })
     upper.position.y = k * floorH
     g.add(upper)
     if (k < extra) {
@@ -1416,7 +1440,7 @@ function buildLights(a, lighting, wallH = 2.7, sunCfg = null, indoor = false) {
 
 export default function Viewer3D({
   analysis, segments, lighting, setLighting, lightingOptions, furniture = [], setFurniture, placeType, onRenderView, onRenderRooms, roomNames = {}, readOnly,
-  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onDoor, onPanos, activeFloor = 0, groundFurniture, floorFurniture,
+  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onOpening, onPanos, activeFloor = 0, groundFurniture, floorFurniture, floorEdits,
 }) {
   const wallH = wallHeight / 100
   const [showFloors, setShowFloors] = useState(false)
@@ -1437,7 +1461,7 @@ export default function Viewer3D({
   const [capturing, setCapturing] = useState(false)
   // olay dinleyicileri güncel değerleri okusun (render sırasında ref yazılmaz)
   useEffect(() => {
-    latest.current = { furniture, setFurniture, placeType, selected, mode, wallH, onDoor, floorY: mode === 'orbit' ? activeFloor * (wallH + SLAB) : 0 }
+    latest.current = { furniture, setFurniture, placeType, selected, mode, wallH, onOpening, floorY: mode === 'orbit' ? activeFloor * (wallH + SLAB) : 0 }
   })
 
   // Kurulum: renderer, kameralar, kontroller, animasyon döngüsü (bir kez)
@@ -1621,9 +1645,14 @@ export default function Viewer3D({
     disposeGroup(s.houseG)
     const wallHex = WALL_COLORS[wallColor]?.[0]
     const houseOpts = { wallH, style: materialStyle, wallColor: wallHex, materials }
-    s.houseG.add(buildHouse(analysis, segments, { ...houseOpts, ceiling: mode === 'walk' }))
+    // katın düzeni (eklenen/değiştirilen kapı, pencere, cam): Tepeden/Yürü'de seçili kat, Yörünge'de zemin + her üst kat kendi
+    const tol = Math.max(10, (analysis.wall_thickness_px || 8) * 1.5)
+    const layouts = [0, 1, 2].map((k) => floorLayout(segments, analysis.openings, floorEdits?.[k], tol))
+    const here = layouts[mode === 'orbit' ? 0 : activeFloor]
+    s.layout = layouts[activeFloor]
+    s.houseG.add(buildHouse(analysis, here.segments, { ...houseOpts, ceiling: mode === 'walk', openings: here.openings }))
     // üst katlar ve çatı yalnızca Yörünge'de: tepeden ve yürürken içerisi görünsün
-    s.houseG.add(buildUpperFloors(analysis, segments, { ...houseOpts, extra: extraFloors, lift: elevator, showUpper: mode === 'orbit' }))
+    s.houseG.add(buildUpperFloors(analysis, segments, { ...houseOpts, extra: extraFloors, lift: elevator, showUpper: mode === 'orbit', layouts }))
     const roofY = wallH + (extraFloors ?? 0) * (wallH + SLAB)
     if (mode === 'orbit') s.houseG.add(buildRoof(analysis, segments, roof, roofY, wallHex ?? STYLE_MATERIALS[materialStyle]?.wall, ROOF_COLORS[roofColor]?.[0], garden))
     s.houseG.add(buildGarden(analysis, segments, garden))
@@ -1632,7 +1661,7 @@ export default function Viewer3D({
     s.analysis = analysis
     // yürürken çarpışma: duvarlar ve pencereler (pencereden geçilmez; kapılar boşluk olarak kalır)
     const mp = s.mapper
-    s.colliders = [...segments, ...analysis.openings.filter((o) => o.kind === 'window').map((o) => o.seg)].map(([x1, y1, x2, y2, t]) => [
+    s.colliders = [...here.segments, ...here.openings.filter((o) => o.kind !== 'door').map((o) => o.seg)].map(([x1, y1, x2, y2, t]) => [
       mp.x(x1), mp.z(y1), mp.x(x2), mp.z(y2), t / mp.ppm / 2,
     ])
     s.w = analysis.width
@@ -1648,7 +1677,7 @@ export default function Viewer3D({
       window.dispatchEvent(new Event('resize'))
       s.renderer.domElement.dispatchEvent(new Event('resize'))
     }
-  }, [analysis, segments, wallH, materialStyle, mode, roof, roofColor, wallColor, garden, extraFloors, elevator, materials, real])
+  }, [analysis, segments, wallH, materialStyle, mode, roof, roofColor, wallColor, garden, extraFloors, elevator, materials, real, floorEdits, activeFloor])
 
   useEffect(() => {
     const s = three.current
@@ -1912,10 +1941,18 @@ export default function Viewer3D({
       ray.setFromCamera(toNdc(e), cam())
       if (!(plane.constant = -latest.current.floorY, ray.ray.intersectPlane(plane, hit))) return setSelected(null)
       if (latest.current.mode === 'walk' && hit.distanceTo(s.persp.position) > REACH) return
-      const { placeType: type, furniture: items, setFurniture: set, onDoor } = latest.current
+      const { placeType: type, furniture: items, setFurniture: set, onOpening } = latest.current
       if (!type) return setSelected(null)
       const [x, y] = toPlan(hit)
-      if (type === DOOR_TOOL) return onDoor?.([x, y]) // "Kapı aç": tıklanan duvarda kapı boşluğu
+      if (OPEN_TOOLS[type]) {
+        // açıklık aracı: ekle (duvara tıklanan yere) ya da değiştir (en yakın açıklığın türünü sıradakine çevir)
+        if (type !== 'open-change') return onOpening?.({ add: true, x, y, kind: OPEN_TOOLS[type][1], w: OPEN_TOOLS[type][2] })
+        const near = (s.layout?.openings ?? []).map((o) => ({ o, d: Math.hypot((o.seg[0] + o.seg[2]) / 2 - x, (o.seg[1] + o.seg[3]) / 2 - y) }))
+          .sort((p, q) => p.d - q.d)[0]
+        if (!near || near.d > s.mapper.ppm) return // 1 m'den uzaksa açıklığa tıklanmadı
+        const { o } = near
+        return onOpening?.({ x: (o.seg[0] + o.seg[2]) / 2, y: (o.seg[1] + o.seg[3]) / 2, kind: OPEN_KINDS[(OPEN_KINDS.indexOf(o.kind) + 1) % OPEN_KINDS.length] })
+      }
       set([...items, { type, x: Math.round(x), y: Math.round(y), rot: 0 }])
       setSelected(items.length)
     }

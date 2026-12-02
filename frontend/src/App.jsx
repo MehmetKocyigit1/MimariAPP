@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiJson, blobToFile, fileUrl, planForm, reportError } from './api.js'
 import BeforeAfter from './BeforeAfter.jsx'
 import { promptExtras, runCommand } from './commands.js'
-import { DOOR_TOOL, DOOR_WIDTH_CM, cutWall } from './doors.js'
+import { OPEN_LABEL, OPEN_TOOLS } from './doors.js'
 import { CATALOG } from './furniture.js'
 import Customize from './Customize.jsx'
 import Measure from './Measure.jsx'
@@ -471,6 +471,7 @@ function Studio({ initialProject }) {
       segments={segments}
       furniture={floorItems(activeFloor)}
       activeFloor={activeFloor}
+      floorEdits={planState.floor_edits}
       groundFurniture={planState.furniture}
       floorFurniture={planState.floor_furniture}
       lighting={lighting}
@@ -498,16 +499,18 @@ function Studio({ initialProject }) {
     </Suspense>
   )
 
-  // 3D'de "Kapı aç": tıklanan duvarda 90 cm kapı boşluğu kesilir ve kapı olarak işaretlenir; plan yeniden analiz edilir
-  function addDoor(p) {
+  // Kapı/pencere/cam düzenleme (seçili kata özel, yalnızca 3D'de; planın kendisi Ölçü sekmesinde düzenlenir)
+  function editOpening(e) {
+    const all = planState.floor_edits ?? {}
+    const cur = all[activeFloor] ?? {}
     const k = analysis.scale_px_per_cm
-    const res = cutWall(segments, p, p, Math.max(10, (analysis.wall_thickness_px || 8) * 1.5), DOOR_WIDTH_CM * k)
-    if (!res) return notify('Kapı için düz bir duvarın üstüne tıklayın.')
-    const next = { ...planState, segments: res.segments, opening_kinds: [...(planState.opening_kinds ?? []), { x: res.center[0], y: res.center[1], kind: 'door' }] }
-    setPlanState(next)
-    analyze(next)
-    notify('Kapı açıldı. Geri almak için Ölçü sekmesinde duvarı yeniden çizebilirsiniz.')
+    const next = e.add
+      ? { ...cur, cuts: [...(cur.cuts ?? []), { x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w * k), kind: e.kind }] }
+      : { ...cur, kinds: [...(cur.kinds ?? []), { x: e.x, y: e.y, kind: e.kind }] }
+    setPlanState({ ...planState, floor_edits: { ...all, [activeFloor]: next } })
+    notify(e.add ? `${OPEN_LABEL[e.kind][0].toLocaleUpperCase('tr')}${OPEN_LABEL[e.kind].slice(1)} açıldı (${activeFloor ? `${activeFloor}. kat` : 'zemin kat'}).` : `Açıklık artık ${OPEN_LABEL[e.kind]}.`)
   }
+  const clearOpenings = () => setPlanState({ ...planState, floor_edits: { ...planState.floor_edits, [activeFloor]: {} } })
 
   function sendCommand(e) {
     e.preventDefault()
@@ -671,9 +674,15 @@ function Studio({ initialProject }) {
                     // eşyalar gerçek ölçüde, plan ölçeği tahminse odalar yanlış boyda olur ve eşya büyük/küçük görünür
                     <p className="alert">Plan ölçeği tahmini, eşyalar odaya göre büyük ya da küçük görünebilir. Ölçü sekmesinde bilinen bir uzunluk (ör. bir duvar) girin.</p>
                   )}
-                  <button className={`ghost door-tool${placeType === DOOR_TOOL ? ' is-active' : ''}`} aria-pressed={placeType === DOOR_TOOL} onClick={() => setPlaceType(DOOR_TOOL)}>
-                    Kapı aç <small>duvara tıklayın · {DOOR_WIDTH_CM} cm</small>
-                  </button>
+                  <span className="hint">Kapı, pencere, cam{(planState.extra_floors ?? 0) > 0 ? ` · ${activeFloor ? `${activeFloor}. kat` : 'zemin'}` : ''}</span>
+                  {Object.entries(OPEN_TOOLS).map(([id, [label, , w]]) => (
+                    <button key={id} className={`ghost door-tool${placeType === id ? ' is-active' : ''}`} aria-pressed={placeType === id} onClick={() => setPlaceType(id)}>
+                      {label} <small>{w ? `duvara tıkla · ${w} cm` : 'açıklığa tıkla'}</small>
+                    </button>
+                  ))}
+                  {(planState.floor_edits?.[activeFloor]?.cuts?.length > 0 || planState.floor_edits?.[activeFloor]?.kinds?.length > 0) && (
+                    <button className="ghost" onClick={clearOpenings}>Bu kattaki açıklık değişikliklerini geri al</button>
+                  )}
                   <ul>
                     {CATALOG.map((c) => (
                       <li key={c.type}>
@@ -694,6 +703,7 @@ function Studio({ initialProject }) {
                   segments={segments}
                   furniture={floorItems(activeFloor)}
                   activeFloor={activeFloor}
+                  floorEdits={planState.floor_edits}
                   groundFurniture={planState.furniture}
       floorFurniture={planState.floor_furniture}
                   setFurniture={setFurniture}
@@ -702,7 +712,7 @@ function Studio({ initialProject }) {
                   setLighting={setLighting}
                   lightingOptions={options.lighting}
                   onRenderView={(blob) => render({ view: blob })}
-                  onDoor={addDoor}
+                  onOpening={editOpening}
                   initialMode="top"
                   materialStyle={style}
                   materials={planState.materials}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutWall } from './doors.js'
+import { cutWall, floorLayout } from './doors.js'
 
 describe('duvarda kapı açma', () => {
   const walls = [[0, 100, 600, 100, 20], [0, 0, 0, 400, 20]]
@@ -12,5 +12,16 @@ describe('duvarda kapı açma', () => {
   })
   it('duvardan uzağa tıklanırsa kesmez', () => {
     expect(cutWall(walls, [300, 250], [300, 250], 15, 90)).toBeNull()
+  })
+})
+
+describe('kata özel açıklıklar', () => {
+  const walls = [[0, 100, 600, 100, 20]]
+  it('kesilen pencere eklenir, tür değişikliği uygulanır', () => {
+    const { segments, openings } = floorLayout(walls, [], { cuts: [{ x: 300, y: 100, w: 120, kind: 'window' }] }, 15)
+    expect(segments).toHaveLength(2)
+    expect(openings).toEqual([{ seg: [240, 100, 360, 100, 20], kind: 'window', added: true }])
+    const b = floorLayout(walls, [], { cuts: [{ x: 300, y: 100, w: 120, kind: 'window' }], kinds: [{ x: 300, y: 100, kind: 'glass' }] }, 15)
+    expect(b.openings[0].kind).toBe('glass')
   })
 })

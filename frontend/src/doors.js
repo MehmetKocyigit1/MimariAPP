@@ -1,6 +1,13 @@
 // Duvarda açıklık (kapı/pencere) kesme: Ölçü sekmesindeki araç ve 3D'de "Kapı aç" ortak kullanır.
-export const DOOR_TOOL = 'kapi-ac' // Eşya yerleştir'de eşya yerine duvara kapı açan seçim
-export const DOOR_WIDTH_CM = 90
+// Eşya yerleştir'deki açıklık araçları: tür ve genişlik (cm). "Değiştir" var olan açıklığın türünü sırayla çevirir.
+export const OPEN_TOOLS = {
+  'open-door': ['Kapı aç', 'door', 90],
+  'open-window': ['Pencere aç', 'window', 120],
+  'open-glass': ['Cam duvar aç', 'glass', 240],
+  'open-change': ['Açıklığı değiştir', null, 0],
+}
+export const OPEN_KINDS = ['door', 'window', 'glass', 'wall'] // "wall": açıklık kapatılır
+export const OPEN_LABEL = { door: 'kapı', window: 'pencere', glass: 'cam duvar', wall: 'duvar (kapalı)' }
 
 const isH = (s) => Math.abs(s[3] - s[1]) <= Math.abs(s[2] - s[0])
 const len = (s) => Math.hypot(s[2] - s[0], s[3] - s[1])
@@ -38,5 +45,30 @@ export function cutWall(segments, a, b, tol, minWidth = 0) {
   return {
     segments: [...segments.slice(0, best.i), ...parts, ...segments.slice(best.i + 1)],
     center: best.h ? [round1(mid), sg[1]] : [sg[0], round1(mid)],
+    opening: piece(c0, c1).map(round1), // açıklığın kendisi (3D'de lento, cam, kanat bunun üstüne)
+  }
+}
+
+/**
+ * Bir katın düzenlenmiş hâli: plandan gelen duvar/açıklıklara o katın eklemeleri (cuts) ve tür değişiklikleri (kinds).
+ * edits: { cuts: [{x, y, w, kind}], kinds: [{x, y, kind}] } (plan px). Plan kendisi değişmez; yalnızca 3D'de uygulanır.
+ */
+export function floorLayout(segments, openings, edits, tol) {
+  if (!edits) return { segments, openings }
+  let segs = segments
+  const outs = [...openings]
+  for (const c of edits.cuts ?? []) {
+    const r = cutWall(segs, [c.x, c.y], [c.x, c.y], tol, c.w)
+    if (!r) continue
+    segs = r.segments
+    outs.push({ seg: r.opening, kind: c.kind, added: true })
+  }
+  const near = (o, k) => Math.hypot((o.seg[0] + o.seg[2]) / 2 - k.x, (o.seg[1] + o.seg[3]) / 2 - k.y) <= tol * 2
+  return {
+    segments: segs,
+    openings: outs.map((o) => {
+      const k = (edits.kinds ?? []).findLast((x) => near(o, x))
+      return k ? { ...o, kind: k.kind } : o
+    }),
   }
 }
