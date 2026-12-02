@@ -14,6 +14,7 @@ import usePanZoom from './usePanZoom.js'
 const Viewer3D = lazy(() => import('./Viewer3D.jsx'))
 const PanoViewer = lazy(() => import('./PanoViewer.jsx'))
 
+const NONE = [] // boş eşya listesi: her çizimde yeni dizi olmasın
 const MAX_BYTES = 10 * 1024 * 1024
 // PDF ve DXF backend'de PNG'ye çevrilir (DXF'te ölçek de gelir); DWG kapalı biçim, DXF olarak kaydedilmeli
 const ACCEPT_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.pdf', '.dxf']
@@ -150,6 +151,7 @@ function Studio({ initialProject }) {
   const [commandReply, setCommandReply] = useState('')
   const [furnishing, setFurnishing] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [floor, setFloor] = useState(0)
   const saveTimer = useRef(null)
   const floorInput = useRef(null)
   const analysisRef = useRef(null)
@@ -373,8 +375,8 @@ function Studio({ initialProject }) {
     try {
       const d = await apiJson('/api/labels', { form: planForm(file, planState) })
       const names = { ...d.names, ...Object.fromEntries(Object.entries(planState.names ?? {}).filter(([, v]) => v?.trim())) }
-      const r = runCommand('bütün evi döşe', { analysis, names, furniture: planState.furniture ?? [], state: planState })
-      setPlanState({ ...planState, names, ...r.patch })
+      const r = runCommand('bütün evi döşe', { analysis, names, furniture: floorItems(activeFloor), state: planState })
+      setPlanState({ ...planState, names, ...toFloor(r.patch) })
       const read = Object.keys(d.names).length
       setCommandReply(`${read ? `Plandan ${read} oda adı okundu. ` : ''}${r.reply}`)
       setTab('furnish')
@@ -450,7 +452,16 @@ function Studio({ initialProject }) {
   const jobText = job ? (job.position ? `Sırada ${job.position}. · ` : '') + (job.status === 'running' ? `%${Math.round(job.progress * 100)} · ` : '') + `${Math.round(job.elapsed)} sn` : ''
   const status = loading ? `Render hazırlanıyor… ${jobText}` : analyzing ? 'Plan analiz ediliyor…' : result ? 'Hazır' : file ? 'Render bekleniyor' : 'Plan bekleniyor'
   const segments = planState.segments ?? analysis?.segments ?? []
-  const setFurniture = (items) => setPlanState({ ...planState, furniture: items })
+  // Dubleks/tripleks: her katın kendi eşyası (zemin: furniture, üst katlar: floor_furniture[k]); plan aynı
+  const activeFloor = Math.min(floor, planState.extra_floors ?? 0)
+  const floorItems = (k) => (k ? planState.floor_furniture?.[k] ?? NONE : planState.furniture ?? NONE)
+  // komut/döşeme yaması "furniture" diye gelir: üst kat seçiliyse o katın listesine yazılır
+  const toFloor = (patch) => {
+    if (!('furniture' in patch) || !activeFloor) return patch
+    const { furniture, ...rest } = patch
+    return { ...rest, floor_furniture: { ...planState.floor_furniture, [activeFloor]: furniture } }
+  }
+  const setFurniture = (items) => setPlanState({ ...planState, ...toFloor({ furniture: items }) })
 
   // 3D görünüm: 3D ve Özelleştir sekmelerinde aynı ayarlarla (biri açıkken diğeri kapalı)
   const viewer3d = (
@@ -458,7 +469,10 @@ function Studio({ initialProject }) {
     <Viewer3D
       analysis={analysis}
       segments={segments}
-      furniture={planState.furniture ?? []}
+      furniture={floorItems(activeFloor)}
+      activeFloor={activeFloor}
+      groundFurniture={planState.furniture}
+      floorFurniture={planState.floor_furniture}
       lighting={lighting}
       setLighting={setLighting}
       lightingOptions={options.lighting}
@@ -498,7 +512,8 @@ function Studio({ initialProject }) {
   function sendCommand(e) {
     e.preventDefault()
     if (!command.trim()) return
-    const r = runCommand(command, { analysis, names: planState.names, furniture: planState.furniture ?? [], state: planState })
+    const r = runCommand(command, { analysis, names: planState.names, furniture: floorItems(activeFloor), state: planState })
+    r.patch = toFloor(r.patch)
     if (r.style) setStyle(r.style)
     if (r.lighting) setLighting(r.lighting)
     const next = { ...planState, ...r.patch }
@@ -640,6 +655,17 @@ function Studio({ initialProject }) {
               <div className="furnish">
                 <aside className="catalog" aria-label="Eşya kataloğu">
                   <h2 className="label">Eşya ekle</h2>
+                  {(planState.extra_floors ?? 0) > 0 && (
+                    <div className="group">
+                      <span className="hint">Düzenlenen kat</span>
+                      <div className="segmented seg-wrap" role="group" aria-label="Düzenlenen kat">
+                        {[0, 1, 2].filter((k) => k <= planState.extra_floors).map((k) => (
+                          <button key={k} type="button" aria-pressed={activeFloor === k} onClick={() => setFloor(k)}>{k ? `${k}. kat` : 'Zemin'}</button>
+                        ))}
+                      </div>
+                      {activeFloor > 0 && <p className="foot">Üst kat zeminle aynı planda; Tepeden ya da Yürü görünümünde bu katın eşyaları gösterilir, Yörünge'de tüm katlar kendi yüksekliğinde.</p>}
+                    </div>
+                  )}
                   <p className="foot">Seçip plana tıklayın. Ölçüler gerçek boyuttadır; seçili eşyayı + / − ile büyütüp küçültebilirsiniz.</p>
                   {analysis?.scale_estimated && (
                     // eşyalar gerçek ölçüde, plan ölçeği tahminse odalar yanlış boyda olur ve eşya büyük/küçük görünür
@@ -659,14 +685,17 @@ function Studio({ initialProject }) {
                       </li>
                     ))}
                   </ul>
-                  <p className="foot">{(planState.furniture ?? []).length} eşya yerleştirildi.</p>
-                  {(planState.furniture ?? []).length > 0 && <button className="ghost" onClick={() => setFurniture([])}>Tümünü kaldır</button>}
+                  <p className="foot">{floorItems(activeFloor).length} eşya yerleştirildi{activeFloor ? ` (${activeFloor}. kat)` : ''}.</p>
+                  {floorItems(activeFloor).length > 0 && <button className="ghost" onClick={() => setFurniture([])}>Tümünü kaldır</button>}
                 </aside>
                 <Suspense fallback={<div className="stage-empty"><p>3D yükleniyor…</p></div>}>
                 <Viewer3D
                   analysis={analysis}
                   segments={segments}
-                  furniture={planState.furniture ?? []}
+                  furniture={floorItems(activeFloor)}
+                  activeFloor={activeFloor}
+                  groundFurniture={planState.furniture}
+      floorFurniture={planState.floor_furniture}
                   setFurniture={setFurniture}
                   placeType={placeType}
                   lighting={lighting}

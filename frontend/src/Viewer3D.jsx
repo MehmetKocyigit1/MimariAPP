@@ -1416,7 +1416,7 @@ function buildLights(a, lighting, wallH = 2.7, sunCfg = null, indoor = false) {
 
 export default function Viewer3D({
   analysis, segments, lighting, setLighting, lightingOptions, furniture = [], setFurniture, placeType, onRenderView, onRenderRooms, roomNames = {}, readOnly,
-  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onDoor, onPanos,
+  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onDoor, onPanos, activeFloor = 0, groundFurniture, floorFurniture,
 }) {
   const wallH = wallHeight / 100
   const [showFloors, setShowFloors] = useState(false)
@@ -1437,7 +1437,7 @@ export default function Viewer3D({
   const [capturing, setCapturing] = useState(false)
   // olay dinleyicileri güncel değerleri okusun (render sırasında ref yazılmaz)
   useEffect(() => {
-    latest.current = { furniture, setFurniture, placeType, selected, mode, wallH, onDoor }
+    latest.current = { furniture, setFurniture, placeType, selected, mode, wallH, onDoor, floorY: mode === 'orbit' ? activeFloor * (wallH + SLAB) : 0 }
   })
 
   // Kurulum: renderer, kameralar, kontroller, animasyon döngüsü (bir kez)
@@ -1654,8 +1654,23 @@ export default function Viewer3D({
     const s = three.current
     if (!s || !analysis?.scale_px_per_cm) return
     disposeGroup(s.furnG)
-    s.furnG.add(buildFurniture(analysis, furniture, selected, materials))
-  }, [analysis, furniture, selected, materials, real])
+    // Yörünge'de üst katlar görünür: seçili katın eşyası kendi yüksekliğinde, diğer katlarınki de (tıklanmaz).
+    // Tepeden/Yürü'de yalnızca zemin kat çizilir; plan aynı olduğu için seçili katın eşyası zemin yüksekliğinde gösterilir.
+    const floorH = wallH + SLAB
+    const own = buildFurniture(analysis, furniture, selected, materials)
+    if (mode === 'orbit') own.position.y = activeFloor * floorH
+    s.furnG.add(own)
+    if (mode === 'orbit') {
+      for (let k = 0; k <= (extraFloors ?? 0); k++) {
+        const items = k ? floorFurniture?.[k] : groundFurniture
+        if (k === activeFloor || !items?.length) continue
+        const other = buildFurniture(analysis, items, null, materials)
+        other.traverse((o) => delete o.userData.furniture)
+        other.position.y = k * floorH
+        s.furnG.add(other)
+      }
+    }
+  }, [analysis, furniture, selected, materials, real, mode, activeFloor, groundFurniture, floorFurniture, wallH, extraFloors])
 
   useEffect(() => {
     const s = three.current
@@ -1877,7 +1892,7 @@ export default function Viewer3D({
     const move = (e) => {
       if (dragging === null) return
       ray.setFromCamera(toNdc(e), cam())
-      if (!ray.ray.intersectPlane(plane, hit)) return
+      if (!(plane.constant = -latest.current.floorY, ray.ray.intersectPlane(plane, hit))) return
       const [x, y] = toPlan(hit)
       const { furniture: items, setFurniture: set } = latest.current
       set(items.map((it, i) => (i === dragging ? { ...it, x: Math.round(x), y: Math.round(y) } : it)))
@@ -1895,7 +1910,7 @@ export default function Viewer3D({
       press = null
       if (moved > CLICK_PX) return // görünümü döndürmek/kaydırmak için sürüklendi
       ray.setFromCamera(toNdc(e), cam())
-      if (!ray.ray.intersectPlane(plane, hit)) return setSelected(null)
+      if (!(plane.constant = -latest.current.floorY, ray.ray.intersectPlane(plane, hit))) return setSelected(null)
       if (latest.current.mode === 'walk' && hit.distanceTo(s.persp.position) > REACH) return
       const { placeType: type, furniture: items, setFurniture: set, onDoor } = latest.current
       if (!type) return setSelected(null)
