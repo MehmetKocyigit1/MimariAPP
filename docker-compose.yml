@@ -1,0 +1,17 @@
+services:
+  planvizyon:
+    build: .
+    ports:
+      - "8000:8000"
+    # RENDER_MODEL, REPLICATE_API_TOKEN gibi ayarlar; dosya yoksa varsayılanlar (sahte mod) kullanılır
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - planvizyon-data:/data
+    restart: unless-stopped
+
+volumes:
+  planvizyon-data:

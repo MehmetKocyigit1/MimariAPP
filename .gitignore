@@ -1,0 +1,39 @@
+# Sırlar: token'lar asla repoya girmez, sadece örnek dosyalar girer
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# İşletim sistemi / editör
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Gerçek müşteri planları ve onların çıktıları
+samples/private/
+docs/deneyler/private/
+
+# graphify çıktısı
+graphify-out/
+
+# Proje kayıtları (veritabanı, planlar, render'lar)
+backend/data/
+
+# Model ağırlıkları
+backend/models/
+
+# İndirilen CC0 3D varlıkları (83 MB): scripts/fetch_assets.py ile yeniden indirilir
+frontend/public/assets/*
+!frontend/public/assets/LISANS.md

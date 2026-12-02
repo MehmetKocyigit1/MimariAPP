@@ -1,0 +1,21 @@
+# Sırlar ve yerel ayarlar imaja girmez (token'lar çalışma anında env_file ile verilir)
+**/.env
+**/.env.*
+!**/.env.example
+
+# Bağımlılıklar ve derleme çıktıları konteynerde yeniden kurulur
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+**/.pytest_cache
+
+# Veri, örnekler, dokümanlar, araç çıktıları
+backend/data
+backend/tests
+samples
+docs
+graphify-out
+.git
+.vscode
+.claude

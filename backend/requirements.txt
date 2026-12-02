@@ -1,0 +1,9 @@
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.34
+python-dotenv==1.2.4
+pillow==13.0.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+# 2.x henüz ön sürüm ve API'si farklı olabilir
+replicate==1.0.7

@@ -1,0 +1,17 @@
+﻿# Yerel yapay zekâ (isteğe bağlı, ~12,3 GB). İnternet olan gün:
+#   1) PyTorch CUDA (2,75 GB):
+#      pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#   2) Bu dosya:
+#      pip install -r requirements-ai.txt
+#   3) Modeller (~9,5 GB, yalnızca fp16 dosyaları):
+#      python local_model.py --download
+#   4) backend/.env: RENDER_MODEL=local
+#   Büyütme (Real-ESRGAN, ~64 MB -> backend/models/):  (torchvision 1. adımda, spandrel bu dosyada)
+#      python local_model.py --download-esrgan
+# Sürümler 28 Kasım 2026 kurulumundan (torch 2.11.0+cu128, torchvision 0.26.0+cu128).
+diffusers==0.43.0
+transformers==5.24.1
+accelerate==1.16.0
+safetensors==0.8.0
+huggingface_hub==2.5.0
+spandrel==0.4.2
