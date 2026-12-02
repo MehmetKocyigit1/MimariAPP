@@ -12,7 +12,7 @@ import { ROOF_COLORS, ROOM_LABEL, ROOM_PROMPT, WALL_COLORS, inPoly, targetRooms 
 import { catalogItem } from './furniture.js'
 import { furnitureMesh } from './furniture3d.js'
 import { material } from './materials.js'
-import { OPEN_KINDS, OPEN_TOOLS, floorLayout } from './doors.js'
+import { FRAME_COLORS, OPEN_KINDS, OPEN_TOOLS, floorLayout } from './doors.js'
 import { capturePano } from './pano.js'
 import { roomShot } from './shots.js'
 import { CITIES, DEFAULT_SUN, MONTHS, sunVector } from './sun.js'
@@ -206,7 +206,7 @@ function offsetPolygon(poly, d) {
   })
 }
 
-function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = false, wallColor, upper = false, materials, openings = a.openings } = {}) {
+function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = false, wallColor, upper = false, materials, openings = a.openings, frameHex = 0x2b2c30 } = {}) {
   const g = new THREE.Group()
   const m = makeMapper(a)
   const mat = STYLE_MATERIALS[style]
@@ -228,7 +228,7 @@ function buildHouse(a, segments, { wallH = 2.7, style, ceiling = false, ghost = 
     sk.castShadow = false // kendi gölgesi 1 cm'lik üst yüzde kesik çizgi (acne) yapıyordu; gölge almaya devam eder
     g.add(sk)
   }
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x2b2c30, roughness: 0.4, metalness: 0.6 })
+  const frameMat = new THREE.MeshStandardMaterial({ color: frameHex, roughness: 0.4, metalness: frameHex === 0x8a5a36 ? 0 : 0.6 })
   const spotMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3dd, emissiveIntensity: 2 })
   for (const o of openings) {
     if (o.kind === 'wall') {
@@ -1440,7 +1440,7 @@ function buildLights(a, lighting, wallH = 2.7, sunCfg = null, indoor = false) {
 
 export default function Viewer3D({
   analysis, segments, lighting, setLighting, lightingOptions, furniture = [], setFurniture, placeType, onRenderView, onRenderRooms, roomNames = {}, readOnly,
-  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onOpening, onPanos, activeFloor = 0, groundFurniture, floorFurniture, floorEdits,
+  initialMode = 'orbit', materialStyle, wallHeight = 270, setWallHeight, floors, projectId, roof, roofColor, wallColor, garden, extraFloors = 0, elevator = false, materials, sun, setSun, onOpening, onPanos, activeFloor = 0, groundFurniture, floorFurniture, floorEdits, frameColor,
 }) {
   const wallH = wallHeight / 100
   const [showFloors, setShowFloors] = useState(false)
@@ -1644,7 +1644,7 @@ export default function Viewer3D({
     if (!s || !analysis?.scale_px_per_cm) return
     disposeGroup(s.houseG)
     const wallHex = WALL_COLORS[wallColor]?.[0]
-    const houseOpts = { wallH, style: materialStyle, wallColor: wallHex, materials }
+    const houseOpts = { wallH, style: materialStyle, wallColor: wallHex, materials, frameHex: FRAME_COLORS[frameColor]?.[1] }
     // katın düzeni (eklenen/değiştirilen kapı, pencere, cam): Tepeden/Yürü'de seçili kat, Yörünge'de zemin + her üst kat kendi
     const tol = Math.max(10, (analysis.wall_thickness_px || 8) * 1.5)
     const layouts = [0, 1, 2].map((k) => floorLayout(segments, analysis.openings, floorEdits?.[k], tol))
@@ -1677,7 +1677,7 @@ export default function Viewer3D({
       window.dispatchEvent(new Event('resize'))
       s.renderer.domElement.dispatchEvent(new Event('resize'))
     }
-  }, [analysis, segments, wallH, materialStyle, mode, roof, roofColor, wallColor, garden, extraFloors, elevator, materials, real, floorEdits, activeFloor])
+  }, [analysis, segments, wallH, materialStyle, mode, roof, roofColor, wallColor, garden, extraFloors, elevator, materials, real, floorEdits, activeFloor, frameColor])
 
   useEffect(() => {
     const s = three.current
@@ -1946,12 +1946,13 @@ export default function Viewer3D({
       const [x, y] = toPlan(hit)
       if (OPEN_TOOLS[type]) {
         // açıklık aracı: ekle (duvara tıklanan yere) ya da değiştir (en yakın açıklığın türünü sıradakine çevir)
-        if (type !== 'open-change') return onOpening?.({ add: true, x, y, kind: OPEN_TOOLS[type][1], w: OPEN_TOOLS[type][2] })
+        if (OPEN_TOOLS[type][2]) return onOpening?.({ add: true, x, y, kind: OPEN_TOOLS[type][1], w: OPEN_TOOLS[type][2] })
         const near = (s.layout?.openings ?? []).map((o) => ({ o, d: Math.hypot((o.seg[0] + o.seg[2]) / 2 - x, (o.seg[1] + o.seg[3]) / 2 - y) }))
           .sort((p, q) => p.d - q.d)[0]
         if (!near || near.d > s.mapper.ppm) return // 1 m'den uzaksa açıklığa tıklanmadı
         const { o } = near
-        return onOpening?.({ x: (o.seg[0] + o.seg[2]) / 2, y: (o.seg[1] + o.seg[3]) / 2, kind: OPEN_KINDS[(OPEN_KINDS.indexOf(o.kind) + 1) % OPEN_KINDS.length] })
+        const kind = OPEN_TOOLS[type][1] ?? OPEN_KINDS[(OPEN_KINDS.indexOf(o.kind) + 1) % OPEN_KINDS.length] // kapat ya da sıradaki tür
+        return onOpening?.({ x: (o.seg[0] + o.seg[2]) / 2, y: (o.seg[1] + o.seg[3]) / 2, kind })
       }
       set([...items, { type, x: Math.round(x), y: Math.round(y), rot: 0 }])
       setSelected(items.length)

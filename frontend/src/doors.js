@@ -5,7 +5,10 @@ export const OPEN_TOOLS = {
   'open-window': ['Pencere aç', 'window', 120],
   'open-glass': ['Cam duvar aç', 'glass', 240],
   'open-change': ['Açıklığı değiştir', null, 0],
+  'open-close': ['Açıklığı kapat', 'wall', 0],
 }
+// pencere ve cam duvar doğraması: anahtar → [ad, renk]
+export const FRAME_COLORS = { antrasit: ['Antrasit', 0x2b2c30], siyah: ['Siyah', 0x151517], beyaz: ['Beyaz', 0xeeeeea], ahsap: ['Ahşap', 0x8a5a36] }
 export const OPEN_KINDS = ['door', 'window', 'glass', 'wall'] // "wall": açıklık kapatılır
 export const OPEN_LABEL = { door: 'kapı', window: 'pencere', glass: 'cam duvar', wall: 'duvar (kapalı)' }
 

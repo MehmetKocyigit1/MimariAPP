@@ -2,9 +2,10 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiJson, blobToFile, fileUrl, planForm, reportError } from './api.js'
 import BeforeAfter from './BeforeAfter.jsx'
 import { promptExtras, runCommand } from './commands.js'
-import { OPEN_LABEL, OPEN_TOOLS } from './doors.js'
+import { OPEN_LABEL } from './doors.js'
 import { CATALOG } from './furniture.js'
 import Customize from './Customize.jsx'
+import Structure from './Structure.jsx'
 import Measure from './Measure.jsx'
 import ProjectList from './ProjectList.jsx'
 import RegionEdit from './RegionEdit.jsx'
@@ -152,6 +153,8 @@ function Studio({ initialProject }) {
   const [furnishing, setFurnishing] = useState(false)
   const [editing, setEditing] = useState(false)
   const [floor, setFloor] = useState(0)
+  const [openTool, setOpenTool] = useState('open-door') // Duvar ve kapı sekmesindeki araç
+  const [openWidths, setOpenWidths] = useState({}) // açıklık genişliği (cm), türe göre
   const saveTimer = useRef(null)
   const floorInput = useRef(null)
   const analysisRef = useRef(null)
@@ -472,6 +475,7 @@ function Studio({ initialProject }) {
       furniture={floorItems(activeFloor)}
       activeFloor={activeFloor}
       floorEdits={planState.floor_edits}
+      frameColor={planState.frame_color}
       groundFurniture={planState.furniture}
       floorFurniture={planState.floor_furniture}
       lighting={lighting}
@@ -499,13 +503,57 @@ function Studio({ initialProject }) {
     </Suspense>
   )
 
+  // Eşya yerleştir ve Duvar ve kapı sekmelerindeki düzenlenebilir 3D (tepeden açılır); type: eşya türü ya da açıklık aracı
+  const editorViewer = (type) => (
+    <Suspense fallback={<div className="stage-empty"><p>3D yükleniyor…</p></div>}>
+    <Viewer3D
+      analysis={analysis}
+      segments={segments}
+      furniture={floorItems(activeFloor)}
+      activeFloor={activeFloor}
+      floorEdits={planState.floor_edits}
+      groundFurniture={planState.furniture}
+      floorFurniture={planState.floor_furniture}
+      setFurniture={setFurniture}
+      placeType={type}
+      lighting={lighting}
+      setLighting={setLighting}
+      lightingOptions={options.lighting}
+      onRenderView={(blob) => render({ view: blob })}
+      onOpening={editOpening}
+      initialMode="top"
+      materialStyle={style}
+      materials={planState.materials}
+      wallColor={planState.wall_color}
+      frameColor={planState.frame_color}
+      garden={planState.garden}
+      extraFloors={planState.extra_floors}
+      elevator={planState.elevator}
+      wallHeight={planState.wall_height_cm ?? 270}
+    />
+    </Suspense>
+  )
+  const floorPicker = (
+    (planState.extra_floors ?? 0) > 0 && (
+      <div className="group">
+        <span className="hint">Düzenlenen kat</span>
+        <div className="segmented seg-wrap" role="group" aria-label="Düzenlenen kat">
+          {[0, 1, 2].filter((k) => k <= planState.extra_floors).map((k) => (
+            <button key={k} type="button" aria-pressed={activeFloor === k} onClick={() => setFloor(k)}>{k ? `${k}. kat` : 'Zemin'}</button>
+          ))}
+        </div>
+        {activeFloor > 0 && <p className="foot">Üst kat zeminle aynı planda; Tepeden ya da Yürü görünümünde bu katın eşyaları ve kapı/pencereleri gösterilir, Yörünge'de tüm katlar kendi yüksekliğinde.</p>}
+      </div>
+    )
+  )
+
   // Kapı/pencere/cam düzenleme (seçili kata özel, yalnızca 3D'de; planın kendisi Ölçü sekmesinde düzenlenir)
   function editOpening(e) {
     const all = planState.floor_edits ?? {}
     const cur = all[activeFloor] ?? {}
     const k = analysis.scale_px_per_cm
     const next = e.add
-      ? { ...cur, cuts: [...(cur.cuts ?? []), { x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.w * k), kind: e.kind }] }
+      ? { ...cur, cuts: [...(cur.cuts ?? []), { x: Math.round(e.x), y: Math.round(e.y), w: Math.round((openWidths[e.kind] ?? e.w) * k), kind: e.kind }] }
       : { ...cur, kinds: [...(cur.kinds ?? []), { x: e.x, y: e.y, kind: e.kind }] }
     setPlanState({ ...planState, floor_edits: { ...all, [activeFloor]: next } })
     notify(e.add ? `${OPEN_LABEL[e.kind][0].toLocaleUpperCase('tr')}${OPEN_LABEL[e.kind].slice(1)} açıldı (${activeFloor ? `${activeFloor}. kat` : 'zemin kat'}).` : `Açıklık artık ${OPEN_LABEL[e.kind]}.`)
@@ -631,7 +679,7 @@ function Studio({ initialProject }) {
 
         {preview && (
           <div className="tabs" role="tablist" aria-label="Görünüm">
-            {[['render', 'Render'], ['measure', 'Ölçü'], ['3d', '3D'], ['custom', 'Özelleştir'], ['furnish', 'Eşya yerleştir']].map(([id, text]) => (
+            {[['render', 'Render'], ['measure', 'Ölçü'], ['3d', '3D'], ['custom', 'Özelleştir'], ['structure', 'Duvar ve kapı'], ['furnish', 'Eşya yerleştir']].map(([id, text]) => (
               <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'is-active' : ''} onClick={() => setTab(id)}>{text}</button>
             ))}
           </div>
@@ -654,34 +702,34 @@ function Studio({ initialProject }) {
                 {viewer3d}
               </div>
             )}
+            {tab === 'structure' && (
+              <div className="furnish furnish-wide">
+                <aside className="catalog" aria-label="Duvar ve kapı">
+                  <Structure
+                    state={planState}
+                    setState={setPlanState}
+                    floorPicker={floorPicker}
+                    tool={openTool}
+                    setTool={setOpenTool}
+                    widths={openWidths}
+                    setWidths={setOpenWidths}
+                    hasEdits={Boolean(planState.floor_edits?.[activeFloor]?.cuts?.length || planState.floor_edits?.[activeFloor]?.kinds?.length)}
+                    onReset={clearOpenings}
+                    onGoMeasure={() => setTab('measure')}
+                  />
+                </aside>
+                {editorViewer(openTool)}
+              </div>
+            )}
             {tab === 'furnish' && (
               <div className="furnish">
                 <aside className="catalog" aria-label="Eşya kataloğu">
                   <h2 className="label">Eşya ekle</h2>
-                  {(planState.extra_floors ?? 0) > 0 && (
-                    <div className="group">
-                      <span className="hint">Düzenlenen kat</span>
-                      <div className="segmented seg-wrap" role="group" aria-label="Düzenlenen kat">
-                        {[0, 1, 2].filter((k) => k <= planState.extra_floors).map((k) => (
-                          <button key={k} type="button" aria-pressed={activeFloor === k} onClick={() => setFloor(k)}>{k ? `${k}. kat` : 'Zemin'}</button>
-                        ))}
-                      </div>
-                      {activeFloor > 0 && <p className="foot">Üst kat zeminle aynı planda; Tepeden ya da Yürü görünümünde bu katın eşyaları gösterilir, Yörünge'de tüm katlar kendi yüksekliğinde.</p>}
-                    </div>
-                  )}
+                  {floorPicker}
                   <p className="foot">Seçip plana tıklayın. Ölçüler gerçek boyuttadır; seçili eşyayı + / − ile büyütüp küçültebilirsiniz.</p>
                   {analysis?.scale_estimated && (
                     // eşyalar gerçek ölçüde, plan ölçeği tahminse odalar yanlış boyda olur ve eşya büyük/küçük görünür
                     <p className="alert">Plan ölçeği tahmini, eşyalar odaya göre büyük ya da küçük görünebilir. Ölçü sekmesinde bilinen bir uzunluk (ör. bir duvar) girin.</p>
-                  )}
-                  <span className="hint">Kapı, pencere, cam{(planState.extra_floors ?? 0) > 0 ? ` · ${activeFloor ? `${activeFloor}. kat` : 'zemin'}` : ''}</span>
-                  {Object.entries(OPEN_TOOLS).map(([id, [label, , w]]) => (
-                    <button key={id} className={`ghost door-tool${placeType === id ? ' is-active' : ''}`} aria-pressed={placeType === id} onClick={() => setPlaceType(id)}>
-                      {label} <small>{w ? `duvara tıkla · ${w} cm` : 'açıklığa tıkla'}</small>
-                    </button>
-                  ))}
-                  {(planState.floor_edits?.[activeFloor]?.cuts?.length > 0 || planState.floor_edits?.[activeFloor]?.kinds?.length > 0) && (
-                    <button className="ghost" onClick={clearOpenings}>Bu kattaki açıklık değişikliklerini geri al</button>
                   )}
                   <ul>
                     {CATALOG.map((c) => (
@@ -697,32 +745,7 @@ function Studio({ initialProject }) {
                   <p className="foot">{floorItems(activeFloor).length} eşya yerleştirildi{activeFloor ? ` (${activeFloor}. kat)` : ''}.</p>
                   {floorItems(activeFloor).length > 0 && <button className="ghost" onClick={() => setFurniture([])}>Tümünü kaldır</button>}
                 </aside>
-                <Suspense fallback={<div className="stage-empty"><p>3D yükleniyor…</p></div>}>
-                <Viewer3D
-                  analysis={analysis}
-                  segments={segments}
-                  furniture={floorItems(activeFloor)}
-                  activeFloor={activeFloor}
-                  floorEdits={planState.floor_edits}
-                  groundFurniture={planState.furniture}
-      floorFurniture={planState.floor_furniture}
-                  setFurniture={setFurniture}
-                  placeType={placeType}
-                  lighting={lighting}
-                  setLighting={setLighting}
-                  lightingOptions={options.lighting}
-                  onRenderView={(blob) => render({ view: blob })}
-                  onOpening={editOpening}
-                  initialMode="top"
-                  materialStyle={style}
-                  materials={planState.materials}
-                  wallColor={planState.wall_color}
-                  garden={planState.garden}
-                  extraFloors={planState.extra_floors}
-                  elevator={planState.elevator}
-                  wallHeight={planState.wall_height_cm ?? 270}
-                />
-                </Suspense>
+                {editorViewer(placeType)}
               </div>
             )}
             <div className="stage" hidden={tab !== 'render'}>

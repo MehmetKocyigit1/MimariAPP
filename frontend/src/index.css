@@ -553,3 +553,6 @@ img { display: block; max-width: 100%; }
 .batch-list li.is-done small { color: var(--color-success, #4ade80); }
 .batch-list li.is-error small { color: var(--color-danger, #f87171); }
 .ghost.is-disabled { opacity: 0.5; pointer-events: none; }
+.tool-row { display: flex; align-items: center; gap: var(--space-2); }
+.tool-row .door-tool { flex: 1; margin-bottom: 0; }
+.width-field .field { width: 64px; }
